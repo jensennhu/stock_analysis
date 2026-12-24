@@ -64,10 +64,16 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v3
           
-      - name: Render document
+      # Each report renders on its own, so one failing does not block the other.
+      # The last step still marks the run as failed if either one did.
+      - name: Render stock market report
+        id: market
+        continue-on-error: true
         run: Rscript -e 'rmarkdown::render(here::here("01_reports/StockMarket/stock_market.Rmd"), output_format = "html_document", output_file = "index.html")'
 
-      - name: Render document
+      - name: Render stock scanner report
+        id: scanner
+        continue-on-error: true
         run: Rscript -e 'rmarkdown::render(here::here("01_reports/StockScanner/stock_scanner.Rmd"), output_format = "html_document", output_file = "index.html")'      
 
       - name: Commit results
@@ -78,4 +84,9 @@ jobs:
           git add .
           git commit -m 'Rmarkdown updated' || echo "No changes to commit"
           git push origin || echo "No changes to commit"
-        
+
+      - name: Fail the run if a report did not render
+        if: steps.market.outcome == 'failure' || steps.scanner.outcome == 'failure'
+        run: |
+          echo "::error::Stock market report: ${{ steps.market.outcome }}, stock scanner report: ${{ steps.scanner.outcome }}"
+          exit 1
