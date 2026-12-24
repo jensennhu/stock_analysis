@@ -72,27 +72,62 @@ fear_greed_df %>%
 ---
 ```{r echo=FALSE, message=FALSE, warning=FALSE, fig.height = 5, fig.width=10, fig.align='C'}
 
-# Send GET request
-response <- GET(
-  "https://api.nasdaq.com/api/screener/stocks?tableonly=true&limit=10000", 
-  add_headers(`User-Agent` = "Mozilla/5.0")
+# Download the Nasdaq screener table. Errors if the request is refused or empty.
+fetch_nasdaq <- function() {
+  response <- GET(
+    "https://api.nasdaq.com/api/screener/stocks?tableonly=true&limit=10000",
+    # say who we are and that we want JSON
+    user_agent("Mozilla/5.0 (stock_analysis daily report; +https://github.com/jensennhu/stock_analysis)"),
+    accept_json(),
+    timeout(60)
   )
+  stop_for_status(response)
 
-# Parse JSON content
-json_data <- content(response, as = "text", encoding = "UTF-8")
-parsed <- fromJSON(json_data, flatten = TRUE)
+  # Parse JSON content
+  json_data <- content(response, as = "text", encoding = "UTF-8")
+  parsed <- fromJSON(json_data, flatten = TRUE)
 
-# Extract table data
-table <- parsed$data$table
-headers_map <- unlist(table$headers, use.names = FALSE)
-rows <- table$rows
-df <- tibble(rows) %>% select(-url)
+  # Extract table data
+  table <- parsed$data$table
+  headers_map <- unlist(table$headers, use.names = FALSE)
+  rows <- table$rows
+  if (!is.data.frame(rows) || nrow(rows) == 0) stop("Nasdaq returned no rows")
+  df <- as_tibble(rows) %>% select(-url)
 
-# Rename columns based on headers_map
-setnames(df, old = names(df), new = headers_map)
+  # Rename columns based on headers_map
+  setnames(df, old = names(df), new = headers_map)
+  df
+}
 
-# Write to CSV
-fwrite(df, here("00_data", paste("nasdaq_screener", today(), ".csv")))
+# Most recent screener saved in 00_data, used when Nasdaq can't be reached
+load_last_nasdaq <- function() {
+  files <- list.files(here("00_data"), pattern = "^nasdaq_screener \\d{4}-\\d{2}-\\d{2} \\.csv$")
+  if (length(files) == 0) stop("No saved Nasdaq screener to fall back to")
+  latest <- max(files)
+  list(
+    # keep every column as text, the same as the API returns it
+    df   = as_tibble(fread(file = here("00_data", latest), colClasses = "character")),
+    date = as.Date(sub("^nasdaq_screener (\\S+) .*$", "\\1", latest))
+  )
+}
+
+df <- tryCatch(fetch_nasdaq(), error = function(e) {
+  # stderr, so it reaches the GitHub Actions log and shows as a warning on the run
+  cat("\n::warning::Nasdaq request failed, using last saved data: ",
+      gsub("\\s+", " ", conditionMessage(e)), "\n", sep = "", file = stderr())
+  NULL
+})
+
+nasdaq_is_live <- !is.null(df)
+if (nasdaq_is_live) {
+  nasdaq_date <- today()
+  # Write to CSV
+  fwrite(df, here("00_data", paste("nasdaq_screener", nasdaq_date, ".csv")))
+} else {
+  saved <- load_last_nasdaq()
+  df <- saved$df
+  nasdaq_date <- saved$date
+}
 
 # detail crosswalk
 cx <- read.csv(here("00_data", "nasdaq_sector_industry.csv"))
@@ -167,3 +202,5 @@ y <- subset %>%
 
 x + y
 ```
+
+`r if (!nasdaq_is_live) paste0("**Nasdaq could not be reached for this update. The sector charts use saved data from ", format(nasdaq_date, "%B %d, %Y"), ".**")`
