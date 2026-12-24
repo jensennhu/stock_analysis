@@ -144,6 +144,7 @@ subset <- overall %>%
   mutate(
     percent_change  = as.numeric(gsub("%", "", percent_change)),
     last_sale       = as.numeric(gsub('\\$|,', '', last_sale)),
+    market_cap      = as.numeric(gsub('\\$|,', '', market_cap))
   ) %>%
   group_by(industry) %>%
   mutate(count_industry = n()) %>%
